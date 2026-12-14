@@ -2,7 +2,13 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { Align, Bookmark, FontFamily, Theme } from "@/lib/types";
+import type {
+  Align,
+  Bookmark,
+  FontFamily,
+  SavedWord,
+  Theme,
+} from "@/lib/types";
 
 export type Settings = {
   theme: Theme;
@@ -16,12 +22,20 @@ export type Settings = {
   /** column max-width, a CSS length */
   measure: string;
   align: Align;
+  /** underline saved vocabulary in the book text */
+  highlightWords: boolean;
+  /** fade the reader buttons out while reading */
+  autoHide: boolean;
 };
 
 type ReaderState = {
   settings: Settings;
   progress: Record<string, number>;
   bookmarks: Record<string, Bookmark[]>;
+  /** when each book was last scrolled, ms since epoch */
+  lastRead: Record<string, number>;
+  /** saved vocabulary, keyed by SavedWord.key */
+  words: Record<string, SavedWord>;
   hydrated: boolean;
 
   setSettings: (patch: Partial<Settings>) => void;
@@ -30,6 +44,9 @@ type ReaderState = {
   setProgress: (bookId: string, p: number) => void;
   addBookmark: (bookId: string, bm: Bookmark) => void;
   removeBookmark: (bookId: string, id: number) => void;
+  saveWord: (w: Omit<SavedWord, "key" | "addedAt" | "streak">) => void;
+  removeWord: (key: string) => void;
+  reviewWord: (key: string, knew: boolean) => void;
   setHydrated: () => void;
 };
 
@@ -41,6 +58,8 @@ export const DEFAULT_SETTINGS: Settings = {
   paraGap: 1.35,
   measure: "40rem",
   align: "left",
+  highlightWords: true,
+  autoHide: true,
 };
 
 export const THEME_ORDER: Theme[] = [
@@ -55,12 +74,19 @@ export const THEME_ORDER: Theme[] = [
 /** Themes that use a dark background (toggles the shadcn `.dark` class). */
 export const DARK_THEMES: Theme[] = ["dark", "night", "forest"];
 
+/** Normalised key for a saved word: trimmed, lower-case, single-spaced. */
+export function wordKey(text: string) {
+  return text.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 export const useReader = create<ReaderState>()(
   persist(
     (set, get) => ({
       settings: { ...DEFAULT_SETTINGS },
       progress: {},
       bookmarks: {},
+      lastRead: {},
+      words: {},
       hydrated: false,
 
       setSettings: (patch) =>
@@ -70,12 +96,16 @@ export const useReader = create<ReaderState>()(
 
       cycleTheme: () => {
         const cur = get().settings.theme;
-        const next = THEME_ORDER[(THEME_ORDER.indexOf(cur) + 1) % THEME_ORDER.length];
+        const next =
+          THEME_ORDER[(THEME_ORDER.indexOf(cur) + 1) % THEME_ORDER.length];
         set((s) => ({ settings: { ...s.settings, theme: next } }));
       },
 
       setProgress: (bookId, p) =>
-        set((s) => ({ progress: { ...s.progress, [bookId]: p } })),
+        set((s) => ({
+          progress: { ...s.progress, [bookId]: p },
+          lastRead: { ...s.lastRead, [bookId]: Date.now() },
+        })),
 
       addBookmark: (bookId, bm) =>
         set((s) => ({
@@ -93,10 +123,57 @@ export const useReader = create<ReaderState>()(
           },
         })),
 
+      saveWord: (w) => {
+        const key = wordKey(w.text);
+        set((s) => ({
+          words: {
+            ...s.words,
+            [key]: {
+              ...w,
+              key,
+              addedAt: s.words[key]?.addedAt ?? Date.now(),
+              streak: s.words[key]?.streak ?? 0,
+            },
+          },
+        }));
+      },
+
+      removeWord: (key) =>
+        set((s) => {
+          const words = { ...s.words };
+          delete words[key];
+          return { words };
+        }),
+
+      reviewWord: (key, knew) =>
+        set((s) => {
+          const w = s.words[key];
+          if (!w) return {};
+          return {
+            words: {
+              ...s.words,
+              [key]: {
+                ...w,
+                streak: knew ? w.streak + 1 : 0,
+                reviewedAt: Date.now(),
+              },
+            },
+          };
+        }),
+
       setHydrated: () => set({ hydrated: true }),
     }),
     {
       name: "nw-reader",
+      // keep defaults for settings added after the user's data was saved
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<ReaderState>;
+        return {
+          ...current,
+          ...p,
+          settings: { ...current.settings, ...p.settings },
+        };
+      },
       onRehydrateStorage: () => (state) => state?.setHydrated(),
     },
   ),

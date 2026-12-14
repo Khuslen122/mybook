@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Settings2 } from "lucide-react";
+import { ArrowLeft, Languages, Settings2 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -14,6 +15,9 @@ import { useReader } from "@/store/reader";
 import { cycleThemeAnimated } from "@/lib/theme-transition";
 import { BookContent } from "./book-content";
 import { SettingsPanel } from "./settings-panel";
+import { TranslatePanel } from "./translate-panel";
+import { SavedHighlights } from "./saved-highlights";
+import { ChaptersButton } from "./chapters";
 import {
   BackToTop,
   ProgressBar,
@@ -24,10 +28,15 @@ import { addBookmarkHere } from "./use-bookmarks";
 
 const WPM = 230;
 
+const TOOL = "rounded-full shadow-[0_4px_18px_rgba(0,0,0,0.1)] backdrop-blur";
+
 export function Reader({ book }: { book: Book }) {
   const [open, setOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   const openRef = useRef(open);
-  openRef.current = open;
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
 
   const totalMin = useMemo(() => {
     const words = book.paragraphs.reduce(
@@ -42,6 +51,7 @@ export function Reader({ book }: { book: Book }) {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const step = window.innerHeight * 0.9;
       const { settings, setSettings } = useReader.getState();
       switch (e.key) {
@@ -91,6 +101,12 @@ export function Reader({ book }: { book: Book }) {
         case "B":
           addBookmarkHere(book.id);
           break;
+        case "c":
+        case "C":
+          document
+            .querySelector<HTMLElement>("[data-chapters-trigger]")
+            ?.click();
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
@@ -104,7 +120,11 @@ export function Reader({ book }: { book: Book }) {
       document.body.classList.remove("chrome-hidden");
       clearTimeout(timer);
       timer = window.setTimeout(() => {
-        if (window.scrollY > window.innerHeight && !openRef.current) {
+        if (
+          useReader.getState().settings.autoHide &&
+          window.scrollY > window.innerHeight &&
+          !openRef.current
+        ) {
           document.body.classList.add("chrome-hidden");
         }
       }, 2800);
@@ -120,7 +140,7 @@ export function Reader({ book }: { book: Book }) {
   }, []);
 
   return (
-    <main>
+    <main className="reader-main">
       <ProgressBar />
       <ProgressTracker bookId={book.id} />
 
@@ -130,37 +150,67 @@ export function Reader({ book }: { book: Book }) {
         nativeButton={false}
         className="chrome fixed left-4 top-4 z-[60] rounded-full shadow-[0_4px_18px_rgba(0,0,0,0.1)] backdrop-blur"
         render={
-          <Link href="/" aria-label="Back to library" title="Back to library">
+          <Link href="/" aria-label="Номын сан руу буцах" title="Номын сан">
             <ArrowLeft className="size-5" />
           </Link>
         }
       />
 
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Reading settings"
-              title="Reading settings"
-              className="chrome fixed right-4 top-4 z-[60] rounded-full shadow-[0_4px_18px_rgba(0,0,0,0.1)] backdrop-blur"
-            >
-              <Settings2 className="size-5" />
-            </Button>
-          }
-        />
-        <PopoverContent
-          align="end"
-          sideOffset={10}
-          positionMethod="fixed"
-          className="max-h-[85vh] w-auto overflow-y-auto"
+      <div className="chrome chrome-right fixed right-4 top-4 z-[60] flex items-center gap-2">
+        <ChaptersButton paragraphs={book.paragraphs} />
+
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={() => setPanelOpen((o) => !o)}
+          aria-label="Орчуулга"
+          aria-pressed={panelOpen}
+          title="Орчуулга"
+          className={cn(
+            TOOL,
+            panelOpen && "border-(--reading-gold) text-(--reading-gold)",
+          )}
         >
-          <SettingsPanel bookId={book.id} />
-        </PopoverContent>
-      </Popover>
+          <Languages className="size-[1.15rem]" />
+        </Button>
+
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger
+            render={
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Тохиргоо"
+                title="Тохиргоо"
+                className={cn(
+                  TOOL,
+                  open && "border-(--reading-gold) text-(--reading-gold)",
+                )}
+              >
+                <Settings2 className="size-5" />
+              </Button>
+            }
+          />
+          <PopoverContent
+            align="end"
+            sideOffset={10}
+            positionMethod="fixed"
+            className="max-h-[85vh] w-auto overflow-y-auto p-3"
+          >
+            <SettingsPanel bookId={book.id} />
+          </PopoverContent>
+        </Popover>
+      </div>
 
       <BookContent book={book} />
+      <SavedHighlights />
+      <TranslatePanel
+        open={panelOpen}
+        onOpenChange={setPanelOpen}
+        bookId={book.id}
+        title={book.title}
+        author={book.author}
+      />
 
       <ReadingStatus totalMin={totalMin} />
       <BackToTop />

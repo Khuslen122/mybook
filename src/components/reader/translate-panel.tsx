@@ -1,0 +1,674 @@
+"use client";
+
+import Link from "next/link";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  BookMarked,
+  Languages,
+  Loader2,
+  RotateCw,
+  Star,
+  Volume2,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { speak } from "@/lib/speech";
+import { useReader, wordKey } from "@/store/reader";
+import type { Lookup, SavedWord } from "@/lib/types";
+import { LOOKUP_EVENT, type LookupDetail } from "./saved-highlights";
+
+type Entry = {
+  id: number;
+  text: string;
+  context: string;
+  status: "loading" | "done" | "error";
+  /** structured result from the free translator, or from a saved word */
+  result?: Lookup;
+  /** streamed text from Claude, when an API key is configured */
+  answer?: string;
+  error?: string;
+};
+
+type Anchor = { x: number; y: number; text: string; context: string };
+
+const MAX_SELECTION = 1500;
+const HISTORY = 25;
+
+// lookups already fetched this session, so repeats cost nothing
+const cache = new Map<string, Pick<Entry, "result" | "answer">>();
+const cacheKey = (text: string, context: string) =>
+  `${wordKey(text)}\u0000${context}`;
+
+function fromSaved(w: SavedWord): Lookup {
+  return {
+    kind: "word",
+    text: w.text,
+    meaning: w.meaning,
+    phonetic: w.phonetic,
+    pos: w.pos ?? [],
+    sentence: w.sentence,
+    sentenceMn: w.sentenceMn,
+  };
+}
+
+/**
+ * Select a word or passage in the book, then tap "Орчуулах" (or press `d`)
+ * to see a Mongolian translation in a side panel. Words can be saved to
+ * "Миний үгс" and read aloud.
+ */
+export function TranslatePanel({
+  open,
+  onOpenChange: setOpen,
+  bookId,
+  title,
+  author,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  bookId: string;
+  title: string;
+  author: string;
+}) {
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const anchorRef = useRef(anchor);
+  useEffect(() => {
+    anchorRef.current = anchor;
+  }, [anchor]);
+  const nextId = useRef(1);
+  const savedCount = useReader((s) => Object.keys(s.words).length);
+
+  // let the page make room for the panel on wide screens
+  useEffect(() => {
+    document.body.classList.toggle("panel-open", open);
+    return () => document.body.classList.remove("panel-open");
+  }, [open]);
+
+  // watch the selection inside the book text
+  useEffect(() => {
+    const update = () => {
+      const sel = window.getSelection();
+      const text = sel?.toString().trim() ?? "";
+      if (
+        !sel ||
+        sel.rangeCount === 0 ||
+        !text ||
+        text.length > MAX_SELECTION
+      ) {
+        setAnchor(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const startEl = elementOf(range.startContainer);
+      const article = startEl?.closest("article.reading");
+      if (!article || !article.contains(range.endContainer)) {
+        setAnchor(null);
+        return;
+      }
+      const rect = range.getBoundingClientRect();
+      const para = startEl?.closest("p, h2");
+      setAnchor({
+        x: rect.left + rect.width / 2,
+        y: rect.top,
+        text,
+        context: para?.textContent ?? "",
+      });
+    };
+    // wait for the selection to settle after mouse/touch release
+    const onUp = () => window.setTimeout(update, 10);
+    const onScroll = () => setAnchor(null);
+    document.addEventListener("mouseup", onUp);
+    document.addEventListener("touchend", onUp);
+    document.addEventListener("keyup", onUp);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      document.removeEventListener("mouseup", onUp);
+      document.removeEventListener("touchend", onUp);
+      document.removeEventListener("keyup", onUp);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  const run = useCallback(
+    async (id: number, text: string, context: string) => {
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      const patch = (p: Partial<Entry>) =>
+        setEntries((es) => es.map((e) => (e.id === id ? { ...e, ...p } : e)));
+      const fail = (error: string) => patch({ status: "error", error });
+
+      try {
+        const res = await fetch("/api/translate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, context, title, author }),
+          signal: ctrl.signal,
+        });
+        if (!res.ok || !res.body) {
+          return fail((await res.text()) || "Алдаа гарлаа.");
+        }
+
+        if (res.headers.get("content-type")?.includes("application/json")) {
+          const result = (await res.json()) as Lookup;
+          cache.set(cacheKey(text, context), { result });
+          return patch({ status: "done", result });
+        }
+
+        // plain text: an error message, or Claude's answer as it streams
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let answer = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          answer += decoder.decode(value, { stream: true });
+          if (!answer.trimStart().startsWith("⚠️")) patch({ answer });
+        }
+        if (answer.includes("⚠️")) {
+          return fail(answer.replace(/^[\s\S]*?⚠️\s*/, ""));
+        }
+        cache.set(cacheKey(text, context), { answer });
+        patch({ status: "done", answer });
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        console.error(err);
+        fail("Сервертэй холбогдож чадсангүй.");
+      }
+    },
+    [title, author],
+  );
+
+  const translate = useCallback(
+    (text: string, context: string) => {
+      const id = nextId.current++;
+      const saved = useReader.getState().words[wordKey(text)];
+      const hit = cache.get(cacheKey(text, context));
+      const entry: Entry = saved
+        ? { id, text, context, status: "done", result: fromSaved(saved) }
+        : hit
+          ? { id, text, context, status: "done", ...hit }
+          : { id, text, context, status: "loading" };
+
+      setEntries((es) => [
+        entry,
+        ...es
+          .filter((e) => wordKey(e.text) !== wordKey(text))
+          .slice(0, HISTORY - 1),
+      ]);
+      setOpen(true);
+      setAnchor(null);
+      window.getSelection()?.removeAllRanges();
+      if (entry.status === "loading") void run(id, text, context);
+    },
+    [run, setOpen],
+  );
+
+  const retry = (e: Entry) => {
+    setEntries((es) =>
+      es.map((x) =>
+        x.id === e.id
+          ? { ...x, status: "loading", error: undefined, answer: undefined }
+          : x,
+      ),
+    );
+    void run(e.id, e.text, e.context);
+  };
+
+  // lookups requested elsewhere (clicking an underlined saved word)
+  useEffect(() => {
+    const onLookup = (e: Event) => {
+      const { text, context } = (e as CustomEvent<LookupDetail>).detail;
+      translate(text, context);
+    };
+    window.addEventListener(LOOKUP_EVENT, onLookup);
+    return () => window.removeEventListener(LOOKUP_EVENT, onLookup);
+  }, [translate]);
+
+  // keyboard: `d` looks up the selection, `s` speaks it, Escape closes
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || e.ctrlKey || e.metaKey) {
+        return;
+      }
+      const a = anchorRef.current;
+      if ((e.key === "d" || e.key === "D") && a) {
+        e.preventDefault();
+        translate(a.text, a.context);
+      } else if ((e.key === "s" || e.key === "S") && a) {
+        e.preventDefault();
+        speak(a.text);
+      } else if (e.key === "Escape") {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [translate, setOpen]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const [latest, ...older] = entries;
+
+  return (
+    <>
+      <AnimatePresence>
+        {anchor && (
+          <motion.div
+            key="translate-btn"
+            initial={{ opacity: 0, y: 4, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
+            // keep the selection alive while clicking
+            onMouseDown={(e) => e.preventDefault()}
+            style={{
+              left: Math.min(Math.max(anchor.x, 90), window.innerWidth - 90),
+              top: Math.max(anchor.y - 50, 8),
+            }}
+            className="fixed z-[70] flex -translate-x-1/2 items-center overflow-hidden rounded-full border border-(--reading-rule) bg-(--reading-elev) text-sm font-medium text-(--reading-fg) shadow-[0_8px_24px_rgba(0,0,0,0.18)]"
+          >
+            <button
+              onClick={() => translate(anchor.text, anchor.context)}
+              title="Орчуулах (D)"
+              className="flex items-center gap-1.5 py-1.5 pl-3.5 pr-3 transition-colors hover:bg-(--reading-sel)"
+            >
+              <Languages className="size-4 text-(--reading-gold)" />
+              Орчуулах
+            </button>
+            <span className="h-5 w-px bg-(--reading-rule)" />
+            <button
+              onClick={() => speak(anchor.text)}
+              aria-label="Сонсох"
+              title="Сонсох (S)"
+              className="py-1.5 pl-2.5 pr-3 transition-colors hover:bg-(--reading-sel)"
+            >
+              <Volume2 className="size-4 text-(--reading-soft)" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {open && (
+          <motion.aside
+            key="translate-panel"
+            initial={{ x: 32, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: 32, opacity: 0 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            aria-label="Орчуулга"
+            className="fixed inset-x-0 bottom-0 z-[65] flex max-h-[65vh] flex-col rounded-t-2xl border border-(--reading-rule) bg-(--reading-elev) text-(--reading-fg) shadow-[0_-8px_30px_rgba(0,0,0,0.15)] md:inset-x-auto md:right-0 md:top-0 md:max-h-none md:w-[380px] md:rounded-none md:border-y-0 md:border-r-0 md:shadow-[-8px_0_30px_rgba(0,0,0,0.06)]"
+          >
+            <header className="flex items-center justify-between gap-2 px-5 pb-3 pt-4">
+              <div className="flex items-center gap-2">
+                <span className="flex size-7 items-center justify-center rounded-lg bg-(--reading-sel)">
+                  <Languages className="size-4 text-(--reading-gold)" />
+                </span>
+                <h2 className="text-[0.95rem] font-semibold">Орчуулга</h2>
+              </div>
+              <div className="flex items-center gap-1">
+                <Link
+                  href="/words"
+                  className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-(--reading-soft) transition-colors hover:bg-(--reading-sel) hover:text-(--reading-fg)"
+                >
+                  <BookMarked className="size-3.5" />
+                  Миний үгс
+                  {savedCount > 0 && (
+                    <span className="rounded-full bg-(--reading-gold) px-1.5 text-[0.65rem] font-semibold leading-4 text-(--reading-bg)">
+                      {savedCount}
+                    </span>
+                  )}
+                </Link>
+                <button
+                  onClick={() => setOpen(false)}
+                  aria-label="Хаах"
+                  title="Хаах (Esc)"
+                  className="rounded-full p-1.5 text-(--reading-soft) transition-colors hover:bg-(--reading-sel) hover:text-(--reading-fg)"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            </header>
+
+            <div className="flex-1 overflow-y-auto px-5 pb-5">
+              {!latest ? (
+                <EmptyState />
+              ) : (
+                <>
+                  <EntryCard
+                    key={latest.id}
+                    entry={latest}
+                    bookId={bookId}
+                    bookTitle={title}
+                    onRetry={() => retry(latest)}
+                  />
+                  {older.length > 0 && (
+                    <section className="mt-6">
+                      <h3 className="mb-1.5 text-[0.68rem] font-semibold uppercase tracking-[0.1em] text-(--reading-soft)">
+                        Өмнө хайсан
+                      </h3>
+                      <ul className="-mx-2">
+                        {older.map((e) => (
+                          <li key={e.id}>
+                            <button
+                              onClick={() =>
+                                setEntries((es) => [
+                                  e,
+                                  ...es.filter((x) => x.id !== e.id),
+                                ])
+                              }
+                              className="flex w-full items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-(--reading-sel)"
+                            >
+                              <span className="max-w-[55%] shrink-0 truncate font-serif font-medium">
+                                {e.text}
+                              </span>
+                              <span className="truncate text-xs text-(--reading-soft)">
+                                {summary(e)}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                </>
+              )}
+            </div>
+
+            <footer className="hidden border-t border-(--reading-rule) px-5 py-2.5 text-[0.7rem] text-(--reading-soft) md:block">
+              Үг сонгоод <Kbd>D</Kbd> орчуулах · <Kbd>S</Kbd> сонсох ·{" "}
+              <Kbd>Esc</Kbd> хаах
+            </footer>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+function EntryCard({
+  entry,
+  bookId,
+  bookTitle,
+  onRetry,
+}: {
+  entry: Entry;
+  bookId: string;
+  bookTitle: string;
+  onRetry: () => void;
+}) {
+  const key = wordKey(entry.text);
+  const saved = useReader((s) => Boolean(s.words[key]));
+  const saveWord = useReader((s) => s.saveWord);
+  const removeWord = useReader((s) => s.removeWord);
+  const r = entry.result;
+
+  const canSave =
+    entry.status === "done" &&
+    entry.text.split(/\s+/).length <= 4 &&
+    (r?.kind === "word" || Boolean(entry.answer));
+
+  const toggleSave = () => {
+    if (saved) {
+      removeWord(key);
+      toast("Миний үгсээс хасагдлаа");
+      return;
+    }
+    if (r?.kind === "word") {
+      saveWord({
+        text: entry.text,
+        meaning: r.meaning,
+        phonetic: r.phonetic,
+        pos: r.pos,
+        sentence: r.sentence,
+        sentenceMn: r.sentenceMn,
+        bookId,
+        bookTitle,
+      });
+    } else if (entry.answer) {
+      saveWord({
+        text: entry.text,
+        meaning: meaningFromAnswer(entry.answer),
+        sentence: sentenceOf(entry.text, entry.context),
+        bookId,
+        bookTitle,
+      });
+    }
+    toast("Миний үгст хадгалагдлаа ★");
+  };
+
+  const isPassage = r?.kind === "passage" || entry.text.split(/\s+/).length > 3;
+
+  return (
+    <motion.article
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18 }}
+      className="rounded-2xl border border-(--reading-rule) bg-(--reading-bg) p-4"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p
+            className={cn(
+              "font-serif text-(--reading-fg)",
+              isPassage
+                ? "line-clamp-4 text-[0.95rem] italic leading-relaxed text-(--reading-soft)"
+                : "text-[1.7rem] font-medium leading-tight tracking-tight",
+            )}
+          >
+            {isPassage ? `“${entry.text}”` : entry.text}
+          </p>
+          {r?.kind === "word" && (r.phonetic || r.pos.length > 0) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {r.phonetic && (
+                <span className="font-mono text-xs text-(--reading-soft)">
+                  {r.phonetic}
+                </span>
+              )}
+              {r.pos.map((p) => (
+                <span
+                  key={p}
+                  className="rounded-full bg-(--reading-sel) px-2 py-0.5 text-[0.68rem] font-medium text-(--reading-fg)"
+                >
+                  {p}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 gap-1">
+          <IconButton label="Сонсох" onClick={() => speak(entry.text)}>
+            <Volume2 className="size-4" />
+          </IconButton>
+          {canSave && (
+            <IconButton
+              label={saved ? "Хадгалснаас хасах" : "Миний үгст хадгалах"}
+              onClick={toggleSave}
+              active={saved}
+            >
+              <Star className={cn("size-4", saved && "fill-current")} />
+            </IconButton>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-4">
+        {entry.status === "error" ? (
+          <div className="rounded-xl bg-red-500/10 px-3 py-2.5 text-sm text-red-600 dark:text-red-400">
+            {entry.error}
+            <button
+              onClick={onRetry}
+              className="mt-1.5 flex items-center gap-1.5 text-xs font-medium underline-offset-2 hover:underline"
+            >
+              <RotateCw className="size-3.5" />
+              Дахин оролдох
+            </button>
+          </div>
+        ) : entry.status === "loading" && !entry.answer ? (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-sm text-(--reading-soft)">
+              <Loader2 className="size-4 animate-spin" />
+              Орчуулж байна…
+            </div>
+            <div className="h-3 w-3/4 animate-pulse rounded bg-(--reading-sel)" />
+            <div className="h-3 w-1/2 animate-pulse rounded bg-(--reading-sel)" />
+          </div>
+        ) : r?.kind === "word" ? (
+          <>
+            <Label>Утга</Label>
+            <p className="text-lg font-medium leading-snug">{r.meaning}</p>
+            {r.sentence && r.sentenceMn && (
+              <div className="mt-4 border-l-2 border-(--reading-gold) pl-3">
+                <Label>Өгүүлбэрт</Label>
+                <p className="font-serif text-[0.92rem] leading-relaxed text-(--reading-soft)">
+                  <Marked text={r.sentence} word={entry.text} />
+                </p>
+                <p className="mt-1.5 text-[0.9rem] leading-relaxed">
+                  {r.sentenceMn}
+                </p>
+              </div>
+            )}
+          </>
+        ) : r?.kind === "passage" ? (
+          <>
+            <Label>Орчуулга</Label>
+            <p className="text-[0.95rem] leading-relaxed">{r.translation}</p>
+          </>
+        ) : (
+          <Answer text={entry.answer ?? ""} />
+        )}
+      </div>
+    </motion.article>
+  );
+}
+
+function EmptyState() {
+  return (
+    <div className="mt-6 rounded-2xl border border-dashed border-(--reading-rule) p-6 text-center">
+      <Languages className="mx-auto mb-3 size-7 text-(--reading-gold)" />
+      <p className="text-sm leading-relaxed text-(--reading-soft)">
+        Номноос мэдэхгүй үг, өгүүлбэрээ сонгоод <b>Орчуулах</b> дээр дарна уу.
+        Хадгалсан үгс тань номон дээр доогуур зураастай харагдана.
+      </p>
+    </div>
+  );
+}
+
+function IconButton({
+  label,
+  onClick,
+  active,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  active?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      aria-pressed={active}
+      className={cn(
+        "flex size-8 items-center justify-center rounded-full border border-(--reading-rule) bg-(--reading-elev) transition-colors hover:border-(--reading-gold) hover:text-(--reading-gold)",
+        active ? "text-(--reading-gold)" : "text-(--reading-soft)",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Label({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="mb-1 text-[0.66rem] font-semibold uppercase tracking-[0.1em] text-(--reading-gold)">
+      {children}
+    </p>
+  );
+}
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="rounded border border-(--reading-rule) bg-(--reading-bg) px-1 font-mono text-[0.65rem] text-(--reading-fg)">
+      {children}
+    </kbd>
+  );
+}
+
+/** The sentence with the looked-up word highlighted. */
+function Marked({ text, word }: { text: string; word: string }) {
+  const i = text.toLowerCase().indexOf(word.toLowerCase());
+  if (i < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      <mark className="rounded-sm bg-(--reading-sel) px-0.5 text-(--reading-fg)">
+        {text.slice(i, i + word.length)}
+      </mark>
+      {text.slice(i + word.length)}
+    </>
+  );
+}
+
+/** Renders Claude's reply: one line per row, with **bold** labels. */
+function Answer({ text }: { text: string }) {
+  return (
+    <div className="space-y-1.5 text-[0.92rem] leading-relaxed">
+      {text
+        .split("\n")
+        .filter((l) => l.trim())
+        .map((line, i) => (
+          <p key={i}>
+            {line.split(/(\*\*[^*]+\*\*)/g).map((part, j) =>
+              part.startsWith("**") && part.endsWith("**") ? (
+                <strong key={j} className="font-semibold">
+                  {part.slice(2, -2)}
+                </strong>
+              ) : (
+                <Fragment key={j}>{part}</Fragment>
+              ),
+            )}
+          </p>
+        ))}
+    </div>
+  );
+}
+
+function summary(e: Entry): string {
+  if (e.status === "loading") return "…";
+  if (e.status === "error") return "алдаа";
+  if (e.result?.kind === "word") return e.result.meaning;
+  if (e.result?.kind === "passage") return e.result.translation;
+  return meaningFromAnswer(e.answer ?? "");
+}
+
+function meaningFromAnswer(answer: string): string {
+  const line =
+    answer.split("\n").find((l) => /^\*\*(Утга|Орчуулга):\*\*/.test(l)) ??
+    answer.split("\n").find((l) => l.trim()) ??
+    "";
+  return line
+    .replace(/\*\*[^*]+:\*\*\s*/, "")
+    .replace(/\*\*/g, "")
+    .trim();
+}
+
+function sentenceOf(word: string, context: string): string | undefined {
+  const w = word.toLowerCase();
+  return context
+    .split(/(?<=[.!?…]["”’']?)\s+/)
+    .find((s) => s.toLowerCase().includes(w));
+}
+
+function elementOf(node: Node): Element | null {
+  return node.nodeType === Node.ELEMENT_NODE
+    ? (node as Element)
+    : node.parentElement;
+}

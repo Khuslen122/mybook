@@ -3,10 +3,24 @@
 import { memo } from "react";
 import Image from "next/image";
 import { motion } from "motion/react";
-import type { BookContent as Book } from "@/lib/types";
+import type { BookContent as Book, Para } from "@/lib/types";
+
+/** Indexes of the first body paragraph of the book and of each chapter. */
+function dropCapIndexes(paragraphs: Para[]): Set<number> {
+  const out = new Set<number>();
+  let seen = false;
+  paragraphs.forEach((p, i) => {
+    if (p.t === "h") seen = false;
+    else if (p.t === "p" && !seen) {
+      out.add(i);
+      seen = true;
+    }
+  });
+  return out;
+}
 
 function BookContentInner({ book }: { book: Book }) {
-  let firstBodySeen = false;
+  const dropCaps = dropCapIndexes(book.paragraphs);
 
   return (
     <article className="reading reading-measure mx-auto max-w-(--reading-measure) px-6 pb-28 pt-20">
@@ -39,10 +53,8 @@ function BookContentInner({ book }: { book: Book }) {
 
       {book.paragraphs.map((p, i) => {
         if (p.t === "h") {
-          // each chapter restarts the drop-cap on its first body paragraph
-          firstBodySeen = false;
           return (
-            <h2 key={i} className="chapter">
+            <h2 key={i} id={`ch-${i}`} className="chapter">
               {p.c}
             </h2>
           );
@@ -61,10 +73,8 @@ function BookContentInner({ book }: { book: Book }) {
             </p>
           );
         }
-        const isFirst = !firstBodySeen;
-        firstBodySeen = true;
         return (
-          <p key={i} className={isFirst ? "body firstpara" : "body"}>
+          <p key={i} className={dropCaps.has(i) ? "body firstpara" : "body"}>
             {p.c}
           </p>
         );
@@ -73,4 +83,7 @@ function BookContentInner({ book }: { book: Book }) {
   );
 }
 
-export const BookContent = memo(BookContentInner, (a, b) => a.book.id === b.book.id);
+export const BookContent = memo(
+  BookContentInner,
+  (a, b) => a.book.id === b.book.id,
+);

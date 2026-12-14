@@ -335,3 +335,40 @@ body.chrome-hidden .chrome {
   opacity: 0;
   pointer-events: none;
 }
+/* ---------- translate panel & saved words ---------- */
+
+/* saved vocabulary, underlined in the book text (CSS Custom Highlight API) */
+::highlight(saved-word) {
+  background-color: color-mix(in srgb, var(--reading-gold) 16%, transparent);
+  text-decoration: underline dotted var(--reading-gold);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.22em;
+}
+
+/* make room for the side panel on wide screens */
+@media (min-width: 1100px) {
+  .reader-main {
+    transition: padding-right 0.25s ease;
+  }
+  body.panel-open .reader-main {
+    padding-right: 380px;
+  }
+  .chrome-right,
+  .reading-status {
+    transition:
+      opacity 0.35s ease,
+      color 0.2s ease,
+      transform 0.2s ease,
+      right 0.25s ease,
+      left 0.25s ease;
+  }
+  body.panel-open .chrome-right.right-4 {
+    right: calc(380px + 1rem);
+  }
+  body.panel-open .chrome-right.right-6 {
+    right: calc(380px + 1.5rem);
+  }
+  body.panel-open .reading-status {
+    left: calc((100% - 380px) / 2);
+  }
+}

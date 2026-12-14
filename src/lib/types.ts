@@ -45,3 +45,38 @@ export type Bookmark = {
   /** short text snippet for the label */
   label: string;
 };
+
+/** A word or phrase the reader saved from the translate panel. */
+export type SavedWord = {
+  /** lower-cased text; also the key in the store */
+  key: string;
+  /** the text as it appeared in the book */
+  text: string;
+  /** short Mongolian meaning */
+  meaning: string;
+  phonetic?: string;
+  /** parts of speech, in Mongolian */
+  pos?: string[];
+  /** the sentence it was found in, and its translation */
+  sentence?: string;
+  sentenceMn?: string;
+  bookId: string;
+  bookTitle: string;
+  addedAt: number;
+  /** flashcard review: times answered right in a row, and when last seen */
+  streak: number;
+  reviewedAt?: number;
+};
+
+/** What /api/translate returns for the free (keyless) translator. */
+export type Lookup =
+  | {
+      kind: "word";
+      text: string;
+      meaning: string;
+      phonetic?: string;
+      pos: string[];
+      sentence?: string;
+      sentenceMn?: string;
+    }
+  | { kind: "passage"; text: string; translation: string };

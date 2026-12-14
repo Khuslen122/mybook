@@ -65,14 +65,15 @@ export function ReadingStatus({ totalMin }: { totalMin: number }) {
     () =>
       onScroll(() => {
         const p = scrollProgress();
-        if (pctRef.current) pctRef.current.textContent = `${Math.round(p * 100)}%`;
+        if (pctRef.current)
+          pctRef.current.textContent = `${Math.round(p * 100)}%`;
         if (timeRef.current)
           timeRef.current.textContent = fmtTime(Math.round(totalMin * (1 - p)));
       }),
     [totalMin],
   );
   return (
-    <div className="chrome fixed bottom-6 left-1/2 z-[55] flex -translate-x-1/2 items-center gap-2 rounded-full border border-(--reading-rule) bg-(--reading-elev) px-4 py-1.5 text-[0.78rem] font-medium text-(--reading-soft) shadow-[0_4px_18px_rgba(0,0,0,0.1)] backdrop-blur">
+    <div className="chrome reading-status fixed bottom-6 left-1/2 z-[55] flex -translate-x-1/2 items-center gap-2 rounded-full border border-(--reading-rule) bg-(--reading-elev) px-4 py-1.5 text-[0.78rem] font-medium text-(--reading-soft) shadow-[0_4px_18px_rgba(0,0,0,0.1)] backdrop-blur">
       <span ref={pctRef} className="font-semibold text-(--reading-gold)">
         0%
       </span>
@@ -100,7 +101,7 @@ export function BackToTop() {
       onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
       aria-label="Back to top"
       title="Back to top"
-      className="chrome fixed bottom-6 right-6 z-[60] flex size-11 items-center justify-center rounded-full border border-(--reading-rule) bg-(--reading-elev) text-(--reading-soft) shadow-[0_4px_18px_rgba(0,0,0,0.1)] backdrop-blur transition-[color,transform] hover:-translate-y-0.5 hover:text-(--reading-fg)"
+      className="chrome chrome-right fixed bottom-6 right-6 z-[60] flex size-11 items-center justify-center rounded-full border border-(--reading-rule) bg-(--reading-elev) text-(--reading-soft) shadow-[0_4px_18px_rgba(0,0,0,0.1)] backdrop-blur transition-[color,transform] hover:-translate-y-0.5 hover:text-(--reading-fg)"
     >
       <ArrowUp className="size-5" />
     </button>

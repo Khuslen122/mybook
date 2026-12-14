@@ -1,8 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
 import {
+  ArrowRight,
   ArrowUpDown,
+  BookMarked,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -69,6 +73,67 @@ function Stat({
   );
 }
 
+function ContinueCard({
+  book,
+  progress,
+}: {
+  book: BookMeta;
+  progress: number;
+}) {
+  const pct = Math.round(progress * 100);
+  const left = Math.round(readingMinutes(book.words) * (1 - progress));
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.5, delay: 0.03 }}
+      className="mb-6"
+    >
+      <Link
+        href={`/read/${book.id}`}
+        className="group relative flex items-center gap-5 overflow-hidden rounded-2xl border border-(--reading-rule) bg-(--reading-elev) p-4 pr-6 transition-colors hover:border-(--reading-gold) sm:gap-6"
+      >
+        {book.cover && (
+          <div className="relative aspect-2/3 w-16 shrink-0 overflow-hidden rounded-md shadow-[0_10px_20px_-8px_rgba(0,0,0,0.45)] sm:w-20">
+            <Image
+              src={book.cover}
+              alt=""
+              fill
+              sizes="80px"
+              className="object-cover"
+            />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="mb-1 text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-(--reading-gold)">
+            Үргэлжлүүлэн унших
+          </p>
+          <h2 className="truncate font-serif text-2xl font-medium leading-tight">
+            {book.title}
+          </h2>
+          <p className="truncate text-sm text-(--reading-soft)">
+            {book.author}
+          </p>
+          <div className="mt-3 flex items-center gap-3">
+            <div className="h-1.5 max-w-72 flex-1 overflow-hidden rounded-full bg-(--reading-rule)">
+              <div
+                className="h-full rounded-full bg-(--reading-gold)"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <span className="shrink-0 text-xs font-medium tabular-nums text-(--reading-soft)">
+              {pct}% · {fmtDuration(Math.max(1, left))} үлдсэн
+            </span>
+          </div>
+        </div>
+        <span className="hidden size-11 shrink-0 items-center justify-center rounded-full bg-(--reading-gold) text-(--reading-bg) transition-transform group-hover:translate-x-1 sm:flex">
+          <ArrowRight className="size-5" />
+        </span>
+      </Link>
+    </motion.div>
+  );
+}
+
 export function BookShelf({ books }: { books: BookMeta[] }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -76,6 +141,22 @@ export function BookShelf({ books }: { books: BookMeta[] }) {
 
   const progress = useReader((s) => s.progress);
   const hydrated = useReader((s) => s.hydrated);
+  const lastRead = useReader((s) => s.lastRead);
+  const wordCount = useReader((s) => Object.keys(s.words).length);
+
+  // the in-progress book read most recently
+  const current = useMemo(() => {
+    if (!hydrated) return null;
+    return (
+      books
+        .filter((b) => {
+          const p = progress[b.id] ?? 0;
+          return p > 0.001 && p <= 0.99;
+        })
+        .sort((a, b) => (lastRead[b.id] ?? 0) - (lastRead[a.id] ?? 0))[0] ??
+      null
+    );
+  }, [books, progress, lastRead, hydrated]);
 
   const stats = useMemo(() => {
     let reading = 0;
@@ -113,9 +194,7 @@ export function BookShelf({ books }: { books: BookMeta[] }) {
         sorted.sort((a, b) => a.author.localeCompare(b.author));
         break;
       case "progress":
-        sorted.sort(
-          (a, b) => (progress[b.id] ?? 0) - (progress[a.id] ?? 0),
-        );
+        sorted.sort((a, b) => (progress[b.id] ?? 0) - (progress[a.id] ?? 0));
         break;
       case "shortest":
         sorted.sort((a, b) => a.words - b.words);
@@ -126,14 +205,13 @@ export function BookShelf({ books }: { books: BookMeta[] }) {
 
   const showAdd = filter === "all" && !q;
 
-  const emptyMessage =
-    q
-      ? `No books match “${q}”.`
-      : filter === "reading"
-        ? "Nothing in progress — pick a book and dive in."
-        : filter === "finished"
-          ? "No finished books yet."
-          : null;
+  const emptyMessage = q
+    ? `No books match “${q}”.`
+    : filter === "reading"
+      ? "Nothing in progress — pick a book and dive in."
+      : filter === "finished"
+        ? "No finished books yet."
+        : null;
 
   return (
     <main className="mx-auto max-w-[1100px] px-6 pb-24 pt-14">
@@ -150,8 +228,26 @@ export function BookShelf({ books }: { books: BookMeta[] }) {
             Bookshelf
           </h1>
         </motion.div>
-        <ThemeToggle />
+        <div className="flex items-center gap-2">
+          <Link
+            href="/words"
+            className="flex h-9 items-center gap-2 rounded-full border border-(--reading-rule) bg-(--reading-elev) px-3.5 text-sm font-medium text-(--reading-fg) transition-colors hover:border-(--reading-gold)"
+          >
+            <BookMarked className="size-4 text-(--reading-gold)" />
+            Миний үгс
+            {hydrated && wordCount > 0 && (
+              <span className="rounded-full bg-(--reading-gold) px-1.5 text-[0.68rem] font-semibold leading-[1.1rem] text-(--reading-bg)">
+                {wordCount}
+              </span>
+            )}
+          </Link>
+          <ThemeToggle />
+        </div>
       </header>
+
+      {current && (
+        <ContinueCard book={current} progress={progress[current.id] ?? 0} />
+      )}
 
       <motion.div
         initial={{ opacity: 0, y: 10 }}
