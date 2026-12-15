@@ -62,7 +62,7 @@ export function ChaptersButton({ paragraphs }: { paragraphs: Para[] }) {
         align="end"
         sideOffset={10}
         positionMethod="fixed"
-        className="max-h-[70vh] w-72 overflow-y-auto p-1.5"
+        className="max-h-[min(70vh,calc(100svh-8.5rem))] w-72 overflow-y-auto overscroll-contain p-1.5"
       >
         <p className="px-2.5 pb-1 pt-1.5 text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-(--reading-soft)">
           Бүлгүүд · {chapters.length}

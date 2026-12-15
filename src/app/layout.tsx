@@ -59,7 +59,12 @@ export default function RootLayout({
       <body className="min-h-full bg-(--reading-bg) text-(--reading-fg)">
         <ThemeEffect />
         {children}
-        <Toaster position="bottom-center" />
+        {/* lifted clear of the reader's bottom status pill */}
+        <Toaster
+          position="bottom-center"
+          offset={{ bottom: 72 }}
+          mobileOffset={{ bottom: 72 }}
+        />
       </body>
     </html>
   );

@@ -86,7 +86,7 @@ export function SettingsPanel({ bookId }: { bookId: string }) {
             className={cn(
               "flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-[0.8rem] font-medium transition-colors",
               tab === t.value
-                ? "bg-(--reading-elev) text-(--reading-fg) shadow-sm"
+                ? "bg-(--reading-elev) text-(--reading-gold) shadow-sm ring-1 ring-(--reading-rule)"
                 : "text-(--reading-soft) hover:text-(--reading-fg)",
             )}
           >
@@ -361,7 +361,7 @@ function MarksTab({ bookId }: { bookId: string }) {
                 <button
                   onClick={() => removeBookmark(bookId, bm.id)}
                   aria-label="Хавчуурга устгах"
-                  className="rounded-full p-1.5 text-(--reading-soft) opacity-0 transition-[color,opacity] hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
+                  className="rounded-full p-1.5 text-(--reading-soft) opacity-0 transition-[color,opacity] hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
                 >
                   <X className="size-3.5" />
                 </button>

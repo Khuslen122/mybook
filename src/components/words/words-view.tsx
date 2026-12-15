@@ -227,7 +227,7 @@ function WordCard({ word: w }: { word: SavedWord }) {
             onClick={() => removeWord(w.key)}
             aria-label="Устгах"
             title="Устгах"
-            className="rounded-full p-1.5 text-(--reading-soft) opacity-0 transition-[color,opacity] hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
+            className="rounded-full p-1.5 text-(--reading-soft) opacity-0 transition-[color,opacity] hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
           >
             <Trash2 className="size-4" />
           </button>

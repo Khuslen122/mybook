@@ -34,9 +34,10 @@ type Entry = {
 type Anchor = {
   x: number;
   y: number;
-  /** show the button under the selection (touch screens: the phone's own
-   * Copy/Share menu sits above it) */
-  below: boolean;
+  /** touch screen: the button sits in a fixed spot at the top instead of
+   * next to the selection, where the phone's own Copy/Share menu and
+   * selection handles would cover it */
+  touch: boolean;
   text: string;
   context: string;
 };
@@ -126,12 +127,10 @@ export function TranslatePanel({
       }
       const rect = range.getBoundingClientRect();
       const para = startEl?.closest("p, h2");
-      const touch = window.matchMedia("(pointer: coarse)").matches;
-      const below = touch && rect.bottom + 70 < window.innerHeight;
       setAnchor({
         x: rect.left + rect.width / 2,
-        y: below ? rect.bottom + 14 : Math.max(rect.top - 50, 8),
-        below,
+        y: Math.max(rect.top - 50, 8),
+        touch: isTouch(),
         text,
         context: para?.textContent ?? "",
       });
@@ -151,8 +150,10 @@ export function TranslatePanel({
       mouseDown = false;
       schedule(10);
     };
-    // keep the button next to the selection while the page scrolls
-    const onScroll = () => schedule(80);
+    // keep the desktop button next to the selection while the page scrolls
+    const onScroll = () => {
+      if (!isTouch()) schedule(80);
+    };
 
     document.addEventListener("selectionchange", onSelectionChange);
     document.addEventListener("pointerdown", onDown);
@@ -297,7 +298,7 @@ export function TranslatePanel({
         {anchor && (
           <motion.div
             key="translate-btn"
-            initial={{ opacity: 0, y: anchor.below ? -4 : 4, scale: 0.96 }}
+            initial={{ opacity: 0, y: anchor.touch ? -6 : 4, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.12 }}
@@ -308,24 +309,42 @@ export function TranslatePanel({
               window.setTimeout(() => (pressingRef.current = false), 1500);
             }}
             onMouseDown={(e) => e.preventDefault()}
-            style={{
-              left: Math.min(Math.max(anchor.x, 100), window.innerWidth - 100),
-              top: anchor.y,
-            }}
-            className="fixed z-[70] flex touch-manipulation select-none -translate-x-1/2 items-center overflow-hidden rounded-full border border-(--reading-rule) bg-(--reading-elev) text-sm font-medium text-(--reading-fg) shadow-[0_8px_24px_rgba(0,0,0,0.18)]"
+            style={
+              anchor.touch
+                ? undefined
+                : {
+                    left: Math.min(
+                      Math.max(anchor.x, 100),
+                      window.innerWidth - 100,
+                    ),
+                    top: anchor.y,
+                  }
+            }
+            className={cn(
+              "fixed z-[70] flex touch-manipulation select-none items-center overflow-hidden rounded-full border bg-(--reading-elev) text-sm font-medium text-(--reading-fg)",
+              anchor.touch
+                ? "left-1/2 top-[calc(env(safe-area-inset-top)+4rem)] -translate-x-1/2 border-(--reading-gold) shadow-[0_10px_30px_rgba(0,0,0,0.25)]"
+                : "-translate-x-1/2 border-(--reading-rule) shadow-[0_8px_24px_rgba(0,0,0,0.18)]",
+            )}
           >
             <button
+              data-translate-selection
               onClick={() => {
                 pressingRef.current = false;
                 translate(anchor.text, anchor.context);
               }}
               title="Орчуулах (D)"
-              className="flex items-center gap-1.5 py-2.5 pl-4 pr-3 transition-colors hover:bg-(--reading-sel) md:py-1.5 md:pl-3.5"
+              className="flex min-w-0 items-center gap-1.5 py-2.5 pl-4 pr-3 transition-colors hover:bg-(--reading-sel) md:py-1.5 md:pl-3.5"
             >
-              <Languages className="size-4 text-(--reading-gold)" />
-              Орчуулах
+              <Languages className="size-4 shrink-0 text-(--reading-gold)" />
+              {anchor.touch && (
+                <span className="max-w-[7.5rem] truncate font-serif italic text-(--reading-soft)">
+                  {anchor.text}
+                </span>
+              )}
+              <span className="shrink-0">Орчуулах</span>
             </button>
-            <span className="h-5 w-px bg-(--reading-rule)" />
+            <span className="h-5 w-px shrink-0 bg-(--reading-rule)" />
             <button
               onClick={() => {
                 pressingRef.current = false;
@@ -333,7 +352,7 @@ export function TranslatePanel({
               }}
               aria-label="Сонсох"
               title="Сонсох (S)"
-              className="py-2.5 pl-3 pr-4 transition-colors hover:bg-(--reading-sel) md:py-1.5 md:pl-2.5 md:pr-3"
+              className="shrink-0 py-2.5 pl-3 pr-4 transition-colors hover:bg-(--reading-sel) md:py-1.5 md:pl-2.5 md:pr-3"
             >
               <Volume2 className="size-4 text-(--reading-soft)" />
             </button>
@@ -350,12 +369,15 @@ export function TranslatePanel({
             exit={sheetFrom()}
             transition={{ duration: 0.22, ease: "easeOut" }}
             aria-label="Орчуулга"
-            className="fixed inset-x-0 bottom-0 z-[65] flex max-h-[60dvh] flex-col pb-[env(safe-area-inset-bottom)] rounded-t-2xl border border-(--reading-rule) bg-(--reading-elev) text-(--reading-fg) shadow-[0_-8px_30px_rgba(0,0,0,0.15)] md:inset-x-auto md:right-0 md:top-0 md:max-h-none md:w-[380px] md:rounded-none md:border-y-0 md:border-r-0 md:shadow-[-8px_0_30px_rgba(0,0,0,0.06)]"
+            className="fixed inset-x-0 bottom-0 z-[65] flex max-h-[60svh] flex-col pb-[env(safe-area-inset-bottom)] rounded-t-2xl border border-(--reading-rule) bg-(--reading-elev) text-(--reading-fg) shadow-[0_-8px_30px_rgba(0,0,0,0.15)] md:inset-x-auto md:right-0 md:top-0 md:max-h-none md:w-[380px] md:rounded-none md:border-y-0 md:border-r-0 md:shadow-[-8px_0_30px_rgba(0,0,0,0.06)]"
           >
-            <span
-              aria-hidden
-              className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-(--reading-rule) md:hidden"
-            />
+            <button
+              onClick={() => setOpen(false)}
+              aria-label="Хаах"
+              className="mx-auto flex h-5 w-16 shrink-0 items-end justify-center md:hidden"
+            >
+              <span className="h-1 w-10 rounded-full bg-(--reading-rule)" />
+            </button>
             <header className="flex items-center justify-between gap-2 px-5 pb-3 pt-2.5 md:pt-4">
               <div className="flex items-center gap-2">
                 <span className="flex size-7 items-center justify-center rounded-lg bg-(--reading-sel)">
@@ -387,7 +409,7 @@ export function TranslatePanel({
               </div>
             </header>
 
-            <div className="flex-1 overflow-y-auto px-5 pb-5">
+            <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-5">
               {!latest ? (
                 <EmptyState />
               ) : (
@@ -719,6 +741,8 @@ function sentenceOf(word: string, context: string): string | undefined {
     .split(/(?<=[.!?…]["”’']?)\s+/)
     .find((s) => s.toLowerCase().includes(w));
 }
+
+const isTouch = () => window.matchMedia("(pointer: coarse)").matches;
 
 /** Slide in from the right on desktop, up from the bottom on phones. */
 function sheetFrom() {

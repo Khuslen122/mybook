@@ -195,7 +195,7 @@ export function Reader({ book }: { book: Book }) {
             align="end"
             sideOffset={10}
             positionMethod="fixed"
-            className="max-h-[85vh] w-auto overflow-y-auto p-3"
+            className="max-h-[min(85vh,calc(100svh-8.5rem))] w-auto overflow-y-auto overscroll-contain p-3"
           >
             <SettingsPanel bookId={book.id} />
           </PopoverContent>
