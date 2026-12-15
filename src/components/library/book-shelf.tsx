@@ -231,10 +231,11 @@ export function BookShelf({ books }: { books: BookMeta[] }) {
         <div className="flex items-center gap-2">
           <Link
             href="/words"
+            aria-label="Миний үгс"
             className="flex h-9 items-center gap-2 rounded-full border border-(--reading-rule) bg-(--reading-elev) px-3.5 text-sm font-medium text-(--reading-fg) transition-colors hover:border-(--reading-gold)"
           >
             <BookMarked className="size-4 text-(--reading-gold)" />
-            Миний үгс
+            <span className="hidden sm:inline">Миний үгс</span>
             {hydrated && wordCount > 0 && (
               <span className="rounded-full bg-(--reading-gold) px-1.5 text-[0.68rem] font-semibold leading-[1.1rem] text-(--reading-bg)">
                 {wordCount}

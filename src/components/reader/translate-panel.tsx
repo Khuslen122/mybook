@@ -31,7 +31,15 @@ type Entry = {
   error?: string;
 };
 
-type Anchor = { x: number; y: number; text: string; context: string };
+type Anchor = {
+  x: number;
+  y: number;
+  /** show the button under the selection (touch screens: the phone's own
+   * Copy/Share menu sits above it) */
+  below: boolean;
+  text: string;
+  context: string;
+};
 
 const MAX_SELECTION = 1500;
 const HISTORY = 25;
@@ -87,9 +95,17 @@ export function TranslatePanel({
     return () => document.body.classList.remove("panel-open");
   }, [open]);
 
+  // set while a finger/mouse is on the floating button, so the selection
+  // collapsing under the tap doesn't remove the button before its click
+  const pressingRef = useRef(false);
+
   // watch the selection inside the book text
   useEffect(() => {
+    let mouseDown = false;
+    let timer = 0;
+
     const update = () => {
+      if (pressingRef.current || mouseDown) return;
       const sel = window.getSelection();
       const text = sel?.toString().trim() ?? "";
       if (
@@ -110,23 +126,44 @@ export function TranslatePanel({
       }
       const rect = range.getBoundingClientRect();
       const para = startEl?.closest("p, h2");
+      const touch = window.matchMedia("(pointer: coarse)").matches;
+      const below = touch && rect.bottom + 70 < window.innerHeight;
       setAnchor({
         x: rect.left + rect.width / 2,
-        y: rect.top,
+        y: below ? rect.bottom + 14 : Math.max(rect.top - 50, 8),
+        below,
         text,
         context: para?.textContent ?? "",
       });
     };
-    // wait for the selection to settle after mouse/touch release
-    const onUp = () => window.setTimeout(update, 10);
-    const onScroll = () => setAnchor(null);
-    document.addEventListener("mouseup", onUp);
-    document.addEventListener("touchend", onUp);
+    const schedule = (ms: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(update, ms);
+    };
+
+    // phones change the selection with long-press and drag handles, which
+    // only fire `selectionchange`; wait for it to settle before showing
+    const onSelectionChange = () => schedule(250);
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") mouseDown = true;
+    };
+    const onUp = () => {
+      mouseDown = false;
+      schedule(10);
+    };
+    // keep the button next to the selection while the page scrolls
+    const onScroll = () => schedule(80);
+
+    document.addEventListener("selectionchange", onSelectionChange);
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("pointerup", onUp);
     document.addEventListener("keyup", onUp);
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      document.removeEventListener("mouseup", onUp);
-      document.removeEventListener("touchend", onUp);
+      window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", onSelectionChange);
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("pointerup", onUp);
       document.removeEventListener("keyup", onUp);
       window.removeEventListener("scroll", onScroll);
     };
@@ -260,32 +297,43 @@ export function TranslatePanel({
         {anchor && (
           <motion.div
             key="translate-btn"
-            initial={{ opacity: 0, y: 4, scale: 0.96 }}
+            initial={{ opacity: 0, y: anchor.below ? -4 : 4, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.12 }}
-            // keep the selection alive while clicking
+            onPointerDown={(e) => {
+              pressingRef.current = true;
+              // keep the selection alive while clicking (desktop)
+              e.preventDefault();
+              window.setTimeout(() => (pressingRef.current = false), 1500);
+            }}
             onMouseDown={(e) => e.preventDefault()}
             style={{
-              left: Math.min(Math.max(anchor.x, 90), window.innerWidth - 90),
-              top: Math.max(anchor.y - 50, 8),
+              left: Math.min(Math.max(anchor.x, 100), window.innerWidth - 100),
+              top: anchor.y,
             }}
-            className="fixed z-[70] flex -translate-x-1/2 items-center overflow-hidden rounded-full border border-(--reading-rule) bg-(--reading-elev) text-sm font-medium text-(--reading-fg) shadow-[0_8px_24px_rgba(0,0,0,0.18)]"
+            className="fixed z-[70] flex touch-manipulation select-none -translate-x-1/2 items-center overflow-hidden rounded-full border border-(--reading-rule) bg-(--reading-elev) text-sm font-medium text-(--reading-fg) shadow-[0_8px_24px_rgba(0,0,0,0.18)]"
           >
             <button
-              onClick={() => translate(anchor.text, anchor.context)}
+              onClick={() => {
+                pressingRef.current = false;
+                translate(anchor.text, anchor.context);
+              }}
               title="Орчуулах (D)"
-              className="flex items-center gap-1.5 py-1.5 pl-3.5 pr-3 transition-colors hover:bg-(--reading-sel)"
+              className="flex items-center gap-1.5 py-2.5 pl-4 pr-3 transition-colors hover:bg-(--reading-sel) md:py-1.5 md:pl-3.5"
             >
               <Languages className="size-4 text-(--reading-gold)" />
               Орчуулах
             </button>
             <span className="h-5 w-px bg-(--reading-rule)" />
             <button
-              onClick={() => speak(anchor.text)}
+              onClick={() => {
+                pressingRef.current = false;
+                speak(anchor.text);
+              }}
               aria-label="Сонсох"
               title="Сонсох (S)"
-              className="py-1.5 pl-2.5 pr-3 transition-colors hover:bg-(--reading-sel)"
+              className="py-2.5 pl-3 pr-4 transition-colors hover:bg-(--reading-sel) md:py-1.5 md:pl-2.5 md:pr-3"
             >
               <Volume2 className="size-4 text-(--reading-soft)" />
             </button>
@@ -297,14 +345,18 @@ export function TranslatePanel({
         {open && (
           <motion.aside
             key="translate-panel"
-            initial={{ x: 32, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: 32, opacity: 0 }}
+            initial={sheetFrom()}
+            animate={{ x: 0, y: 0, opacity: 1 }}
+            exit={sheetFrom()}
             transition={{ duration: 0.22, ease: "easeOut" }}
             aria-label="Орчуулга"
-            className="fixed inset-x-0 bottom-0 z-[65] flex max-h-[65vh] flex-col rounded-t-2xl border border-(--reading-rule) bg-(--reading-elev) text-(--reading-fg) shadow-[0_-8px_30px_rgba(0,0,0,0.15)] md:inset-x-auto md:right-0 md:top-0 md:max-h-none md:w-[380px] md:rounded-none md:border-y-0 md:border-r-0 md:shadow-[-8px_0_30px_rgba(0,0,0,0.06)]"
+            className="fixed inset-x-0 bottom-0 z-[65] flex max-h-[60dvh] flex-col pb-[env(safe-area-inset-bottom)] rounded-t-2xl border border-(--reading-rule) bg-(--reading-elev) text-(--reading-fg) shadow-[0_-8px_30px_rgba(0,0,0,0.15)] md:inset-x-auto md:right-0 md:top-0 md:max-h-none md:w-[380px] md:rounded-none md:border-y-0 md:border-r-0 md:shadow-[-8px_0_30px_rgba(0,0,0,0.06)]"
           >
-            <header className="flex items-center justify-between gap-2 px-5 pb-3 pt-4">
+            <span
+              aria-hidden
+              className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-(--reading-rule) md:hidden"
+            />
+            <header className="flex items-center justify-between gap-2 px-5 pb-3 pt-2.5 md:pt-4">
               <div className="flex items-center gap-2">
                 <span className="flex size-7 items-center justify-center rounded-lg bg-(--reading-sel)">
                   <Languages className="size-4 text-(--reading-gold)" />
@@ -553,7 +605,8 @@ function EmptyState() {
       <Languages className="mx-auto mb-3 size-7 text-(--reading-gold)" />
       <p className="text-sm leading-relaxed text-(--reading-soft)">
         Номноос мэдэхгүй үг, өгүүлбэрээ сонгоод <b>Орчуулах</b> дээр дарна уу.
-        Хадгалсан үгс тань номон дээр доогуур зураастай харагдана.
+        Утсан дээр үгэн дээр удаан дарж сонгоно. Хадгалсан үгс тань номон дээр
+        доогуур зураастай харагдана.
       </p>
     </div>
   );
@@ -665,6 +718,14 @@ function sentenceOf(word: string, context: string): string | undefined {
   return context
     .split(/(?<=[.!?…]["”’']?)\s+/)
     .find((s) => s.toLowerCase().includes(w));
+}
+
+/** Slide in from the right on desktop, up from the bottom on phones. */
+function sheetFrom() {
+  const wide =
+    typeof window !== "undefined" &&
+    window.matchMedia("(min-width: 768px)").matches;
+  return wide ? { x: 32, y: 0, opacity: 0 } : { x: 0, y: 40, opacity: 0 };
 }
 
 function elementOf(node: Node): Element | null {

@@ -337,13 +337,8 @@ body.chrome-hidden .chrome {
 }
 /* ---------- translate panel & saved words ---------- */
 
-/* saved vocabulary, underlined in the book text (CSS Custom Highlight API) */
-::highlight(saved-word) {
-  background-color: color-mix(in srgb, var(--reading-gold) 16%, transparent);
-  text-decoration: underline dotted var(--reading-gold);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 0.22em;
-}
+/* the ::highlight(saved-word) style lives in saved-highlights.tsx:
+   Turbopack's CSS parser drops ::highlight() rules from this file */
 
 /* make room for the side panel on wide screens */
 @media (min-width: 1100px) {

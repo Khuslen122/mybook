@@ -99,8 +99,17 @@ export function SavedHighlights() {
     };
   }, [texts, hydrated, enabled]);
 
-  return null;
+  return <style>{HIGHLIGHT_CSS}</style>;
 }
+
+// Injected at runtime rather than put in globals.css, whose build-time CSS
+// parser doesn't know ::highlight() and silently drops the rule.
+const HIGHLIGHT_CSS = `::highlight(saved-word) {
+  background-color: color-mix(in srgb, var(--reading-gold) 16%, transparent);
+  text-decoration: underline dotted var(--reading-gold);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.22em;
+}`;
 
 function escape(s: string) {
   return wordKey(s)
