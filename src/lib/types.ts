@@ -60,6 +60,10 @@ export type SavedWord = {
   /** the sentence it was found in, and its translation */
   sentence?: string;
   sentenceMn?: string;
+  /** the reader's own note about the word */
+  note?: string;
+  /** dictionary definitions, kept so the word can be shown offline */
+  senses?: Sense[];
   bookId: string;
   bookTitle: string;
   addedAt: number;
@@ -68,7 +72,18 @@ export type SavedWord = {
   reviewedAt?: number;
 };
 
-/** What /api/translate returns for the free (keyless) translator. */
+/** One dictionary meaning of a word, like Google's "… meaning" box. */
+export type Sense = {
+  /** part of speech, in Mongolian */
+  pos: string;
+  /** English definition */
+  en: string;
+  example?: string;
+  /** Mongolian translation of the definition, once asked for */
+  mn?: string;
+};
+
+/** What the free (keyless) translator returns. */
 export type Lookup =
   | {
       kind: "word";
@@ -78,5 +93,7 @@ export type Lookup =
       pos: string[];
       sentence?: string;
       sentenceMn?: string;
+      /** English dictionary definitions, grouped by part of speech */
+      senses?: Sense[];
     }
   | { kind: "passage"; text: string; translation: string };

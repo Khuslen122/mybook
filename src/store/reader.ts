@@ -46,6 +46,8 @@ type ReaderState = {
   removeBookmark: (bookId: string, id: number) => void;
   saveWord: (w: Omit<SavedWord, "key" | "addedAt" | "streak">) => void;
   removeWord: (key: string) => void;
+  /** change a saved word's meaning or note */
+  editWord: (key: string, patch: Partial<Pick<SavedWord, "meaning" | "note">>) => void;
   reviewWord: (key: string, knew: boolean) => void;
   setHydrated: () => void;
 };
@@ -130,6 +132,7 @@ export const useReader = create<ReaderState>()(
             ...s.words,
             [key]: {
               ...w,
+              note: w.note ?? s.words[key]?.note,
               key,
               addedAt: s.words[key]?.addedAt ?? Date.now(),
               streak: s.words[key]?.streak ?? 0,
@@ -137,6 +140,13 @@ export const useReader = create<ReaderState>()(
           },
         }));
       },
+
+      editWord: (key, patch) =>
+        set((s) =>
+          s.words[key]
+            ? { words: { ...s.words, [key]: { ...s.words[key], ...patch } } }
+            : {},
+        ),
 
       removeWord: (key) =>
         set((s) => {

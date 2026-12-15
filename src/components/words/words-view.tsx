@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   BookMarked,
   GraduationCap,
+  NotebookPen,
   Search,
   Trash2,
   Volume2,
@@ -49,7 +50,8 @@ export function WordsView() {
     const list = all.filter(
       (w) =>
         (book === "all" || w.bookId === book) &&
-        (!f || `${w.text} ${w.meaning}`.toLowerCase().includes(f)),
+        (!f ||
+          `${w.text} ${w.meaning} ${w.note ?? ""}`.toLowerCase().includes(f)),
     );
     switch (sort) {
       case "az":
@@ -192,6 +194,8 @@ export function WordsView() {
 
 function WordCard({ word: w }: { word: SavedWord }) {
   const removeWord = useReader((s) => s.removeWord);
+  const editWord = useReader((s) => s.editWord);
+  const [editing, setEditing] = useState(false);
   const learned = w.streak >= LEARNED;
 
   return (
@@ -224,6 +228,18 @@ function WordCard({ word: w }: { word: SavedWord }) {
             <Volume2 className="size-4" />
           </button>
           <button
+            onClick={() => setEditing((v) => !v)}
+            aria-label="Тэмдэглэл бичих"
+            title="Тэмдэглэл бичих"
+            aria-pressed={editing}
+            className={cn(
+              "rounded-full p-1.5 transition-colors hover:bg-(--reading-sel) hover:text-(--reading-fg)",
+              editing || w.note ? "text-(--reading-gold)" : "text-(--reading-soft)",
+            )}
+          >
+            <NotebookPen className="size-4" />
+          </button>
+          <button
             onClick={() => removeWord(w.key)}
             aria-label="Устгах"
             title="Устгах"
@@ -239,6 +255,28 @@ function WordCard({ word: w }: { word: SavedWord }) {
         <p className="mt-2 line-clamp-2 font-serif text-[0.85rem] italic leading-relaxed text-(--reading-soft)">
           “{w.sentence}”
         </p>
+      )}
+      {editing ? (
+        <textarea
+          autoFocus
+          value={w.note ?? ""}
+          onChange={(e) => editWord(w.key, { note: e.target.value })}
+          onBlur={() => setEditing(false)}
+          rows={3}
+          placeholder="Өөрийн тэмдэглэл…"
+          aria-label="Тэмдэглэл"
+          className="mt-3 w-full resize-none rounded-xl border border-(--reading-rule) bg-(--reading-bg) px-3 py-2 text-sm leading-relaxed outline-none focus:border-(--reading-gold)"
+        />
+      ) : (
+        w.note && (
+          <button
+            onClick={() => setEditing(true)}
+            className="mt-3 flex gap-2 rounded-xl bg-(--reading-sel) px-3 py-2 text-left text-sm leading-relaxed"
+          >
+            <NotebookPen className="mt-0.5 size-3.5 shrink-0 text-(--reading-gold)" />
+            <span className="whitespace-pre-line">{w.note}</span>
+          </button>
+        )
       )}
 
       <div className="mt-auto flex items-center justify-between pt-3 text-[0.7rem] text-(--reading-soft)">

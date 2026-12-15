@@ -170,6 +170,11 @@ export function Flashcards({
                       className="mt-6 border-t border-(--reading-rule) pt-6"
                     >
                       <p className="text-2xl font-semibold">{card.meaning}</p>
+                      {card.note && (
+                        <p className="mx-auto mt-3 max-w-md whitespace-pre-line rounded-xl bg-(--reading-sel) px-3 py-2 text-sm">
+                          {card.note}
+                        </p>
+                      )}
                       {card.sentenceMn && (
                         <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-(--reading-soft)">
                           {card.sentenceMn}

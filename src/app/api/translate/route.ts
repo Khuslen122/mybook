@@ -49,9 +49,11 @@ export async function POST(req: Request) {
 
   if (!process.env.ANTHROPIC_API_KEY) {
     try {
-      return Response.json(await freeTranslate(text, context), {
-        headers: { "Cache-Control": "no-store" },
-      });
+      // the dictionary site does not answer Vercel, so only translate here
+      return Response.json(
+        await freeTranslate(text, context, { dictionary: false }),
+        { headers: { "Cache-Control": "no-store" } },
+      );
     } catch (err) {
       console.error("free translate failed", err);
       return plain(

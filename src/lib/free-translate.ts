@@ -1,12 +1,17 @@
 // Free, keyless lookup: MyMemory for English → Mongolian translation and
-// dictionaryapi.dev for pronunciation / part of speech.
+// dictionaryapi.dev for English definitions, pronunciation and part of
+// speech. Both allow requests straight from the browser, so each reader
+// spends their own daily quota; the server route uses the same code as a
+// fallback.
 
-import type { Lookup } from "./types";
+import type { Lookup, Sense } from "./types";
 
 const MYMEMORY = "https://api.mymemory.translated.net/get";
 const DICTIONARY = "https://api.dictionaryapi.dev/api/v2/entries/en/";
 // MyMemory rejects queries over 500 bytes
 const CHUNK = 450;
+const PER_POS = 3;
+const MAX_POS = 3;
 
 const POS_MN: Record<string, string> = {
   noun: "нэр үг",
@@ -24,6 +29,7 @@ export class QuotaError extends Error {}
 export async function freeTranslate(
   text: string,
   context: string,
+  { dictionary = true }: { dictionary?: boolean } = {},
 ): Promise<Lookup> {
   if (text.split(/\s+/).length > 3) {
     return { kind: "passage", text, translation: await translateLong(text) };
@@ -33,7 +39,7 @@ export async function freeTranslate(
   const [meaning, sentenceMn, dict] = await Promise.all([
     translate(text),
     sentence && sentence !== text ? translateLong(sentence) : undefined,
-    text.split(/\s+/).length === 1 ? lookup(text) : null,
+    dictionary ? lookup(text) : null,
   ]);
 
   return {
@@ -44,10 +50,11 @@ export async function freeTranslate(
     pos: dict?.pos ?? [],
     sentence: sentenceMn ? (sentence ?? undefined) : undefined,
     sentenceMn,
+    senses: dict?.senses,
   };
 }
 
-async function translate(q: string): Promise<string> {
+export async function translate(q: string): Promise<string> {
   const url = `${MYMEMORY}?${new URLSearchParams({ q, langpair: "en|mn" })}`;
   const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
   if (res.status === 429) throw new QuotaError();
@@ -63,6 +70,38 @@ async function translate(q: string): Promise<string> {
   if (Number(data.responseStatus) !== 200 || !out) {
     throw new Error(`MyMemory status ${data.responseStatus}`);
   }
+  return out;
+}
+
+/**
+ * Translates several short lines, packing as many as fit into each request
+ * as a numbered list (MyMemory keeps the numbering and line breaks).
+ */
+export async function translateLines(lines: string[]): Promise<string[]> {
+  const out: string[] = new Array(lines.length).fill("");
+  let batch: number[] = [];
+  const flush = async () => {
+    if (!batch.length) return;
+    const q = batch.map((i, n) => `${n + 1}. ${lines[i]}`).join("\n");
+    const got = (await translate(q)).split("\n");
+    batch.forEach((i, n) => {
+      const line =
+        got.find((l) => l.trim().startsWith(`${n + 1}.`)) ?? got[n] ?? "";
+      out[i] = line.replace(/^\s*\d+\.\s*/, "").trim();
+    });
+    batch = [];
+  };
+  let size = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const len = lines[i].length + 5;
+    if (size + len > CHUNK) {
+      await flush();
+      size = 0;
+    }
+    batch.push(i);
+    size += len;
+  }
+  await flush();
   return out;
 }
 
@@ -108,33 +147,79 @@ function sentenceAround(text: string, context: string): string | null {
   );
 }
 
-async function lookup(word: string) {
+type DictEntry = {
+  phonetic?: string;
+  phonetics?: { text?: string }[];
+  meanings?: {
+    partOfSpeech?: string;
+    definitions?: { definition?: string; example?: string }[];
+  }[];
+};
+
+/** Dictionary entry for a word, trying its base form if needed. */
+async function lookup(text: string) {
+  const word = text.toLowerCase().replace(/[’']s$/, "");
+  for (const form of [word, ...baseForms(word)]) {
+    const data = await fetchEntry(form);
+    if (data) return summarize(data);
+  }
+  return null;
+}
+
+async function fetchEntry(word: string): Promise<DictEntry[] | null> {
   try {
-    const res = await fetch(
-      DICTIONARY + encodeURIComponent(word.toLowerCase()),
-      {
-        signal: AbortSignal.timeout(6000),
-      },
-    );
+    const res = await fetch(DICTIONARY + encodeURIComponent(word), {
+      signal: AbortSignal.timeout(6000),
+    });
     if (!res.ok) return null;
-    const data = (await res.json()) as {
-      phonetic?: string;
-      phonetics?: { text?: string }[];
-      meanings?: { partOfSpeech?: string }[];
-    }[];
-    const entry = data[0];
-    if (!entry) return null;
-    const phonetic =
-      entry.phonetic ?? entry.phonetics?.find((p) => p.text)?.text;
-    const pos = [
-      ...new Set(
-        data
-          .flatMap((e) => e.meanings ?? [])
-          .map((m) => POS_MN[m.partOfSpeech ?? ""] ?? m.partOfSpeech),
-      ),
-    ].filter((p): p is string => !!p);
-    return { phonetic, pos };
+    const data = (await res.json()) as DictEntry[];
+    return Array.isArray(data) && data.length ? data : null;
   } catch {
     return null;
   }
+}
+
+/** Guesses at the dictionary form: "stopped" → "stop", "cities" → "city". */
+function baseForms(w: string): string[] {
+  if (w.includes(" ")) return [];
+  const out: string[] = [];
+  const add = (s: string) => s.length > 2 && !out.includes(s) && out.push(s);
+  if (w.endsWith("ies")) add(w.slice(0, -3) + "y");
+  if (w.endsWith("ied")) add(w.slice(0, -3) + "y");
+  if (w.endsWith("es")) add(w.slice(0, -2));
+  if (w.endsWith("s")) add(w.slice(0, -1));
+  for (const suf of ["ed", "ing", "er", "est", "ly"]) {
+    if (!w.endsWith(suf)) continue;
+    const stem = w.slice(0, -suf.length);
+    add(stem);
+    add(stem + "e");
+    if (/(.)\1$/.test(stem)) add(stem.slice(0, -1)); // "stopped" → "stop"
+  }
+  return out.slice(0, 4);
+}
+
+function summarize(data: DictEntry[]) {
+  const first = data.find((e) => e.phonetic || e.phonetics?.some((p) => p.text));
+  const phonetic =
+    first?.phonetic ?? first?.phonetics?.find((p) => p.text)?.text;
+
+  // merge entries with the same part of speech, keep the first few of each
+  const groups = new Map<string, Sense[]>();
+  for (const m of data.flatMap((e) => e.meanings ?? [])) {
+    const pos = POS_MN[m.partOfSpeech ?? ""] ?? m.partOfSpeech ?? "";
+    if (!groups.has(pos)) {
+      if (groups.size >= MAX_POS) continue;
+      groups.set(pos, []);
+    }
+    const list = groups.get(pos)!;
+    for (const d of m.definitions ?? []) {
+      if (list.length >= PER_POS || !d.definition) continue;
+      list.push({ pos, en: d.definition, example: d.example });
+    }
+  }
+  return {
+    phonetic,
+    pos: [...groups.keys()].filter(Boolean),
+    senses: [...groups.values()].flat(),
+  };
 }
